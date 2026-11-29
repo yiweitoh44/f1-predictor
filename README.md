@@ -408,6 +408,18 @@ explicit evidence weights, earlier form, the learned score change, specialist
 selection, recovery and Sprint adjustments, plus admitted practice comparisons
 and recorded lap exclusions. Scores are not finishing places or causal effects.
 
+The optional view now shows the learned component's three largest feature
+contributions, marks missing inputs, and compares that component with the driver
+immediately above (the runner-up when explaining P1). Contributions are scaled
+by the saved learned share; score clipping is accounted for separately. They
+describe the native learned component, not the full forecast or causal effects.
+
+Each recorded correction also shows its effect on the driver's order by score
+across the saved field—for example, Russell's Singapore recovery changes P11 to
+P8. This intermediate order precedes simulation uncertainty; the final table
+continues to use mean simulated positions. The viewer checks the full field's
+score transitions before reporting these movements.
+
 You can inspect a saved forecast without downloads, fitting or another prediction:
 
 ```powershell
