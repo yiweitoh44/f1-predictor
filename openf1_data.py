@@ -2,7 +2,7 @@
 from pathlib import Path
 from datetime import timezone
 from collections import Counter
-import hashlib,json,time,re,os,tempfile,random
+import hashlib,json,time,re,os,tempfile,random,math
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 import numpy as np
@@ -142,7 +142,8 @@ class Client:
   previous_time=previous.get('fetched_unix') if isinstance(previous,dict) else None
   try:valid_index=isinstance(previous_time,(int,float)) and not isinstance(previous_time,bool) and np.isfinite(previous_time) and isinstance(previous.get('sha256'),str) and re.fullmatch('[a-f0-9]{64}',previous['sha256'])
   except (TypeError,ValueError,OverflowError):valid_index=False
-  if not valid_index or previous_time<=record['fetched_unix']:
+  if not valid_index or (previous_time<=record['fetched_unix'] and
+      (previous_time!=record['fetched_unix'] or previous['sha256']!=digest)):
    save(index,dict(sha256=digest,fetched_unix=record['fetched_unix']))
   if used:
    self.provenance[record['url']]=dict(url=record['url'],fetched_unix=record['fetched_unix'],
@@ -438,6 +439,10 @@ def confirmed_driver_identities(drivers, observed_numbers, record, session):
 PROCESSED_SCHEMA=1
 
 def cache_encode(value):
+ # Most raw evidence is already JSON-native. Avoid NumPy/type conversions for
+ # these exact built-in types; subclasses still take the original checked path.
+ if type(value) in (str,int,bool,type(None)):return value
+ if type(value) is float:return value if math.isfinite(value) else {'__cache_float__':str(value)}
  if isinstance(value,dict):return {str(k):cache_encode(v) for k,v in value.items()}
  if isinstance(value,(list,tuple)):return [cache_encode(v) for v in value]
  if isinstance(value,(pd.Timestamp,pd.Timedelta)):return {'__cache_time__':value.isoformat(),'kind':type(value).__name__}
