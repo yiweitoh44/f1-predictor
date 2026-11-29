@@ -1429,6 +1429,48 @@ def driver_evidence(current, drivers):
     return dict(schema=1,drivers=json_safe(report),meaning='Admission/support facts, not causal attribution or proof of fuel/engine programme')
 
 
+def explanation_score_order(values, driver):
+    """Deterministic order of a complete score stage, before uncertainty."""
+    if values is None or driver not in values.index or not np.isfinite(values.to_numpy(dtype=float)).all():
+        return None
+    order = np.lexsort((values.index.to_numpy(dtype=str), values.to_numpy(dtype=float)))
+    return int(np.flatnonzero(values.index.to_numpy()[order] == driver)[0]+1)
+
+
+def learned_score_explanation(booster, data, columns, share, driver, reference):
+    """Exact native-tree terms, scaled by the actual learned share.
+
+    Tree terms describe the saved native model's reference distribution. They
+    are not causal effects or attributions of later field reorders/calibration.
+    """
+    import xgboost as xgb
+    selected = [driver] + ([reference] if reference is not None else [])
+    matrix = xgb.DMatrix(data.loc[selected, columns].to_numpy(dtype=np.float32), feature_names=columns)
+    raw = booster.predict(matrix)
+    contributions = booster.predict(matrix, pred_contribs=True)
+    if (contributions.shape != (len(selected), len(columns)+1)
+            or not np.isfinite(contributions).all()
+            or not np.allclose(contributions.sum(axis=1), raw, atol=2e-6, rtol=2e-6)):
+        raise ValueError('Native explanation contributions do not reconcile to the saved model prediction.')
+    clipped = np.clip(raw, 0., 1.)
+    terms = [dict(feature=col, value=number(data.loc[driver, col]),
+                  missing=not np.isfinite(number(data.loc[driver, col])),
+                  contribution=float(share*contributions[0, i])) for i,col in enumerate(columns)]
+    result = dict(available=True, scope='native learned component only; before specialist/recovery/Sprint corrections',
+        reference='native tree-path reference distribution; not a neutral driver or causal baseline',
+        raw_prediction=float(raw[0]), clipped_prediction=float(clipped[0]),
+        weighted_bias=float(share*contributions[0,-1]),
+        clipping_correction=float(share*(clipped[0]-raw[0])), terms=terms)
+    if reference is not None:
+        differences = [dict(feature=col, contribution=float(share*(contributions[0,i]-contributions[1,i])),
+            missing_driver=not np.isfinite(number(data.loc[driver,col])),
+            missing_reference=not np.isfinite(number(data.loc[reference,col]))) for i,col in enumerate(columns)]
+        result['comparison'] = dict(driver=reference, learned_score_gap=float(share*(clipped[0]-clipped[1])),
+            bias_gap=float(share*(contributions[0,-1]-contributions[1,-1])),
+            clipping_gap=float(share*((clipped[0]-raw[0])-(clipped[1]-raw[1]))), terms=differences)
+    return result
+
+
 def explain_driver(folder, driver):
     """Build a factual score trace from hash-verified saved forecast artifacts."""
     import io
@@ -1470,22 +1512,46 @@ def explain_driver(folder, driver):
         evidence.append(dict(source=label,weight=float(w),score=val(value) if w>0 else None,status=status))
     steps=[];anchor=val('influence_anchor');alpha=number(info.get('active_learned_share'))
     if not np.isfinite(alpha):alpha=number(json.loads(saved['influence_policy.json']).get('learned_adjustment_share'))
-    score=None
-    if info.get('forecast_method')=='early_season_evidence':score=anchor;alpha=0.
+    score=None;field_score=None;learned_explanation=dict(available=False, reason='no reconstructed native learned component')
+    if info.get('forecast_method')=='early_season_evidence':
+        score=anchor;alpha=0.;field_score=inputs.influence_anchor.copy()
     elif np.isfinite(alpha):
         import xgboost as xgb
         columns=info.get('model_features',[])
         if not columns or not set(columns).issubset(inputs.columns):raise ValueError('Saved native model inputs are incomplete.')
         booster=xgb.Booster();booster.load_model(bytearray(saved['model.json']))
-        raw=float(booster.predict(xgb.DMatrix(inputs.loc[[code],columns].to_numpy(dtype=np.float32),feature_names=columns))[0])
+        raw_field=booster.predict(xgb.DMatrix(inputs[columns].to_numpy(dtype=np.float32),feature_names=columns))
+        field_score=(1-alpha)*inputs.influence_anchor+alpha*np.clip(raw_field,0.,1.)
+        raw=float(raw_field[inputs.index.get_loc(code)])
         score=(1-alpha)*anchor+alpha*np.clip(raw,0.,1.)
+        ordered=predictions.sort_values('predicted_position').index.tolist()
+        location=ordered.index(code)
+        reference=ordered[location-1] if location else (ordered[1] if len(ordered)>1 else None)
+        learned_explanation=learned_score_explanation(booster,inputs,columns,alpha,code,reference)
+        learned_explanation['anchor_reference_shift']=learned_explanation['weighted_bias']-alpha*anchor
+        if reference is not None:
+            comparison=learned_explanation['comparison']
+            comparison['explicit_score_gap']=float((1-alpha)*(anchor-inputs.loc[reference,'influence_anchor']))
+            comparison['base_score_gap']=float(score-field_score.loc[reference])
+            comparison['final_score_gap']=float(final['score']-details.loc[reference,'score'])
+            comparison['later_correction_gap']=comparison['final_score_gap']-comparison['base_score_gap']
     base_reconstructed = score is not None
-    if score is not None:steps.append(dict(stage='Learned model' if alpha else 'Early evidence fallback',before=anchor,after=score,change=score-anchor))
+    def order_step(step, before, after):
+        nonlocal field_score
+        if before is not None and after is not None and set(before.index)==set(predictions.index)==set(after.index):
+            if steps and field_score is not None and not np.allclose(
+                    field_score.loc[before.index], before, atol=1e-6, rtol=1e-6):
+                raise ValueError('Saved field trace does not reconcile between score stages.')
+            step.update(order_before=explanation_score_order(before,code),order_after=explanation_score_order(after,code))
+            field_score=after.copy()
+        return step
+    if score is not None:
+        steps.append(order_step(dict(stage='Learned model' if alpha else 'Early evidence fallback',before=anchor,after=score,change=score-anchor),inputs.influence_anchor,field_score))
     for flag,name in [('qualifying_front','qualifying_front.csv'),('sprint_specialist','sprint_front.csv'),('race_specialist','race_front.csv')]:
         if info.get(flag,{}).get('active'):
-            audit=table(name).loc[code];before=number(audit['base_score']);after=number(audit['final_score'])
+            audit_field=table(name);audit=audit_field.loc[code];before=number(audit['base_score']);after=number(audit['final_score'])
             if score is not None and not np.isclose(score,before,atol=1e-6):raise ValueError('Saved specialist trace does not match its input score.')
-            steps.append(dict(stage=flag.replace('_',' '),before=before,after=after,change=after-before,selected=bool(audit['selected'])));score=after
+            steps.append(order_step(dict(stage=flag.replace('_',' '),before=before,after=after,change=after-before,selected=bool(audit['selected'])),audit_field.base_score,audit_field.final_score));score=after
     recovery_reason=None
     if info.get('recovery',{}).get('active') and 'recovery_final_score' in row:
         before=val('recovery_base_score');after=val('recovery_final_score')
@@ -1494,15 +1560,20 @@ def explain_driver(folder, driver):
         elif bool(grid.loc[code].get('pit_lane')==True):recovery_reason='confirmed pit-lane starter excluded'
         elif after==before:recovery_reason='no bounded recovery score change; not a claim that recovery is impossible'
         else:recovery_reason='bounded adjustment from saved qualifying/form/long-run evidence'
-        steps.append(dict(stage='Recovery',before=before,after=after,change=after-before,reason=recovery_reason));score=after
+        steps.append(order_step(dict(stage='Recovery',before=before,after=after,change=after-before,reason=recovery_reason),inputs.recovery_base_score,inputs.recovery_final_score));score=after
     if info.get('sprint_calibration',{}).get('active'):
         with np.load(io.BytesIO(saved['sprint_calibration.npz']),allow_pickle=False) as state:
             drivers=state['drivers'].tolist()
             if len(drivers)!=len(set(drivers)) or set(drivers)!=set(predictions.index):raise ValueError('Saved Sprint adjustment driver field is inconsistent.')
             i=drivers.index(code);before=float(state['base_scores'][i]);after=float(state['adjusted_scores'][i])
+            before_field=pd.Series(state['base_scores'],index=drivers)
+            after_field=pd.Series(state['adjusted_scores'],index=drivers)
         if score is not None and not np.isclose(score,before,atol=1e-6):raise ValueError('Saved Sprint trace does not match its input score.')
-        steps.append(dict(stage='Sprint residual adjustment',before=before,after=after,change=after-before));score=after
+        steps.append(order_step(dict(stage='Sprint residual adjustment',before=before,after=after,change=after-before),before_field,after_field));score=after
     if score is not None and not np.isclose(score,float(final['score']),atol=1e-6):raise ValueError('Explanation trace does not reconcile to final score.')
+    if field_score is not None and set(field_score.index)==set(details.index) and not np.allclose(
+            field_score.loc[details.index], details.score, atol=1e-6, rtol=1e-6):
+        raise ValueError('Saved field trace does not reconcile to final scores.')
     sessions=None
     if 'driver_evidence.json' in saved:
         record=json.loads(saved['driver_evidence.json'])
@@ -1517,6 +1588,9 @@ def explain_driver(folder, driver):
             team_form=val(family+'_team_form'),team_weekends=val(family+'_team_history_weekends'),
             related_circuit_form=val(family+'_related_circuit_form'),related_weekends=val(family+'_related_circuit_weekends')),
         trace_reconciled=base_reconstructed and score is not None,sessions=sessions,model_features=info.get('model_features',[]),
+        learned_explanation=learned_explanation,
+        score_order=explanation_score_order(details.score,code),
+        uncertainty=info.get('simulation_uncertainty',{}),
         model_inputs={key:val(key) for key in info.get('model_features',[])},
         missing_model_inputs=[k for k in info.get('model_features',[]) if not np.isfinite(val(k))],
         caveat='Recorded inputs and score changes; not causal explanations. Shares are uncalibrated. Scores are not positions.'))
@@ -1538,8 +1612,31 @@ def print_driver_explanation(report):
     for e in report['evidence']:
         print(f"  {e['source']}: {100*e['weight']:.1f}% | score {number_text(e['score'])} | {e['status']}")
     print('Learned-model blend share: '+number_text(100*report['learned_share'] if report['learned_share'] is not None else None,'.1f')+'% (separate from the explicit mix).')
+    learned=report.get('learned_explanation',{})
+    if learned.get('available'):
+        labels={'influence_history':'Historical form','influence_grid':'Starting grid',
+                'influence_grid_qualifying':'Qualifying performance','influence_qualifying':'Earlier SQ result',
+                'influence_sprint':'Earlier Sprint evidence','influence_practice':'Practice comparisons',
+                'start_grid_norm':'Starting position','qualifying_grid_norm':'Qualifying position'}
+        print('Learned component: largest contributions relative to its reference score (negative helps, positive hurts):')
+        for term in sorted(learned['terms'],key=lambda t:abs(t['contribution']),reverse=True)[:3]:
+            state=('; missing input, handled by the model' if term['missing'] else
+                   '; available' if term['feature'].endswith('_available') and term['value']==1 else
+                   '; unavailable' if term['feature'].endswith('_available') and term['value']==0 else '')
+            print(f"  {labels.get(term['feature'],term['feature'].replace('_',' '))}: {term['contribution']:+.4f}"
+                  + state)
+        if abs(learned['clipping_correction'])>1e-8:
+            print(f"  Score-bound correction: {learned['clipping_correction']:+.4f}.")
+        comparison=learned.get('comparison')
+        if comparison:
+            gap=comparison['learned_score_gap']
+            print(f"  Compared with {comparison['driver']}, this learned component "
+                  + (f"favours {report['driver']}" if gap<0 else f"favours {comparison['driver']}" if gap>0 else 'is tied')
+                  + f" (score gap {gap:+.4f}); explicit evidence and later corrections also affect the result.")
     for step in report['steps']:
         print(f"  {step['stage']}: {number_text(step['before'])} -> {number_text(step['after'])} (change {step['change']:+.4f})")
+        if step.get('order_before') is not None and step.get('order_after') is not None:
+            print(f"    Order by score: P{step['order_before']} -> P{step['order_after']} across the saved field, before simulation uncertainty.")
         if 'selected' in step:print('    '+('Inside the specialist selection' if step['selected'] else 'Outside the specialist selection'))
         if step.get('reason'):print('    '+step['reason'])
     if report['sessions'] is None:
@@ -1555,6 +1652,8 @@ def print_driver_explanation(report):
             if reasons:print('    Unavailable comparisons: '+'; '.join(sorted(reasons)))
             if data['excluded_or_unverified']:print('    Lap exclusions: '+'; '.join(f'{k}: {v}' for k,v in data['excluded_or_unverified'].items()))
     if not report['trace_reconciled']:print('Full base-score reconstruction unavailable for this legacy forecast.')
+    if report.get('score_order') is not None:
+        print(f"Final order by score: P{report['score_order']}; displayed prediction: P{report['predicted_position']} by mean simulated position.")
     print(report['caveat'])
 
 

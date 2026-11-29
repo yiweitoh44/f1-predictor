@@ -1655,3 +1655,53 @@ Sources:
 https://www.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_b_sporting_-_iss_09_-_2026-10-01.pdf
 https://pypdf.readthedocs.io/en/stable/user/extract-text.html
 https://openf1.org/
+
+ITEM 8 — ASTRA EXPLANATION REVIEW (29 NOVEMBER 2026)
+
+Use the existing --explain DRIVER or --explain-forecast PATH --explain DRIVER.
+The main prediction table and model calculations are unchanged. No new dependency.
+
+New details in the optional view:
+- Three largest native learned-model contributions, scaled by its actual blend
+  share. Negative helps and positive hurts relative to that native model's
+  reference score. These are score terms, not percentages or finishing places.
+- Missing inputs are labelled as model-handled missing values, not observed poor
+  pace. Availability flags explicitly say available/unavailable.
+- Clipping to the valid score range has a separate correction. Full returned
+  explanation data reconcile reference offset, all terms and clipping to the
+  learned blend change. The terminal only displays the three largest terms.
+- A comparison with the driver directly above in the saved prediction (P2 when
+  explaining P1). This comparison concerns the learned component. Explicit input
+  differences and subsequent corrections also affect the result. Full returned
+  data include those gaps and reconcile them to the final score difference.
+- Order by score before/after each saved specialist, recovery or Sprint residual
+  step, across the complete field. These are actual saved pipeline stages, not
+  simulated changes to a driver's real-world circumstances. The final displayed
+  order uses mean simulated positions and can differ from plain score order.
+
+Example: SingaporeRUS, saved current-source replay: qualifyingP6, gridP19.
+Explicit/learned score orderP11; recovery moves it toP8. Its learned component
+favoursRUSoverLAW by0.0089score units, yet the final forecast still placesLAWabove.
+That demonstrates why learned-feature effects alone cannot explain final order.
+Original pre-session Mexico forecasts remain preserved.
+
+Research compared native TreeSHAP, pair differences, interaction decomposition,
+median/neutral input perturbations and exact field-order traces. On49trained
+forecasts/1,078drivers, native and interaction sums reconcile. Eleven predictions
+need clipping corrections;1,133 feature entries receive nonzero contributions
+while missing. Perturbation effects reverse sign387times between two reference
+choices, so those are not presented as universal reasons or causal effects.
+Native contributions use the saved tree-path reference, whose assumptions are
+explicit. Specialist reorder and joint Sprint corrections retain their own saved
+score/order trace; no whole-pipeline SHAP or causal explanation is claimed.
+
+Checks include current, legacy and originalMexico saved forecasts:2,816driver
+views over128forecasts. Views are read-only and require no downloads, refits,
+simulations or actual-result scoring. Integrity checks and unavailable legacy
+information remain supported. Forecast/ranking statistics are unchanged.
+
+References:
+https://xgboost.readthedocs.io/en/stable/prediction.html
+https://shap.readthedocs.io/en/latest/generated/shap.TreeExplainer.html
+https://shap.readthedocs.io/en/latest/example_notebooks/overviews/Be%20careful%20when%20interpreting%20predictive%20models%20in%20search%20of%20causal%20insights.html
+https://arxiv.org/abs/1908.08474
