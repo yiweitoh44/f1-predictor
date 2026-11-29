@@ -72,6 +72,9 @@ import json
 import hashlib
 import logging
 import re
+from collections import OrderedDict
+from contextvars import ContextVar
+from functools import wraps
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -603,6 +606,21 @@ def training_rows(events, all_data, family, mask, tracks, *, sprint_qualifying=F
     return pd.DataFrame(rows), history
 
 
+_FIT_CACHE = ContextVar('forecast_fit_cache', default=None)
+
+
+def reuse_fits_for_run(function):
+    """Bounded, command-local native training reuse; never persist this cache."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        token = _FIT_CACHE.set(dict(models=OrderedDict(), hits=0, misses=0))
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _FIT_CACHE.reset(token)
+    return wrapped
+
+
 def fit(frame, columns):
     import xgboost as xgb
     sq_model = columns == influence.SPRINT_QUALIFYING_MODEL_COLUMNS
@@ -648,12 +666,7 @@ def fit(frame, columns):
         for _, indices in frame.groupby('event_round', sort=False).indices.items():
             weights[indices] *= original[indices].sum() / weights[indices].sum()
 
-    training = xgb.DMatrix(
-        frame[columns].to_numpy(dtype=np.float32),
-        label=labels,
-        weight=weights,
-        feature_names=columns,
-    )
+    values = frame[columns].to_numpy(dtype=np.float32)
 
     practice_model = columns == influence.QUALIFYING_PRACTICE_MODEL_COLUMNS
     context_columns = set(influence.QUALIFYING_PRACTICE_CONTEXT_COLUMNS) if practice_model else set()
@@ -683,8 +696,30 @@ def fit(frame, columns):
         "verbosity": 0,
     }
     seeds = influence.SPRINT_TRAINING_SEEDS if sprint_model else (42,)
-    boosters = [xgb.train(parameters | {"seed": seed}, training,
-                          num_boost_round=200) for seed in seeds]
+    cache = _FIT_CACHE.get()
+    key = None
+    if cache is not None:
+        # Hash the actual training inputs, not a round number or mutable frame
+        # identity. Row order, missing values, labels, weights and settings matter.
+        digest = hashlib.sha256(json.dumps(dict(columns=list(columns), parameters=parameters,
+            seeds=list(seeds), rounds=200), sort_keys=True).encode())
+        for array in (values, labels, weights):
+            digest.update(str((array.shape, array.dtype.str)).encode())
+            digest.update(array.tobytes(order='C'))
+        key = digest.hexdigest()
+    if cache is not None and key in cache['models']:
+        boosters = cache['models'][key]
+        cache['models'].move_to_end(key)
+        cache['hits'] += 1
+    else:
+        training = xgb.DMatrix(values, label=labels, weight=weights, feature_names=columns)
+        boosters = [xgb.train(parameters | {"seed": seed}, training,
+                              num_boost_round=200) for seed in seeds]
+        if cache is not None:
+            cache['models'][key] = boosters
+            cache['misses'] += 1
+            if len(cache['models']) > 32:
+                cache['models'].popitem(last=False)
 
     class NativeModel:
         def predict(self, data):
@@ -1010,7 +1045,13 @@ def sprint_calibration(frame, inputs, scores, sigma, target, early, target_round
     if not (frame.event_round < target_round).all():
         raise ValueError('Sprint calibration requires strictly earlier training weekends.')
     records = []
+    # Select the same final residual window before fitting discarded old folds.
+    # Every retained fold still trains on its entire strictly earlier history.
+    residual_rounds = set([rnd for rnd in sorted(frame.event_round.unique())
+        if frame.loc[frame.event_round < rnd, 'event_round'].nunique() >= 3][-8:])
     for (rnd, code), group in frame.groupby(['event_round', 'target_session'], sort=False):
+        if rnd not in residual_rounds:
+            continue
         train = frame[frame.event_round < rnd]
         if train.event_round.nunique() < 3:
             continue
@@ -1671,6 +1712,7 @@ def show_driver_explanations(folder, drivers):
     return reports
 
 
+@reuse_fits_for_run
 def run(args):
     now = pd.Timestamp.now(tz="UTC")
     if args.as_of:
@@ -2155,6 +2197,7 @@ def run(args):
                 "target_end_utc": (event.get(target + '_openf1') or {}).get('date_end'),
                 "forecast_method": 'early_season_evidence' if early else 'native_xgboost',
                 "training_examples_used": 0 if early else len(frame),
+                "training_reuse": {k: _FIT_CACHE.get()[k] for k in ('hits', 'misses')},
                 "backtest_count": len(tests),
                 "backtest_eligible_counts": {k: sum(bool(t.get(k)) for t in tests) for k in ('winner_eligible','top3_eligible','ranking_eligible')},
                 "uncertainty_basis": 'uncalibrated fixed assumption' if early else 'earlier chronological residuals; uncalibrated',

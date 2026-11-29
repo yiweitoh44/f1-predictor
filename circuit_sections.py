@@ -57,6 +57,9 @@ def related_circuit_form(driver, family, target_round, history, tracks, location
     for prior in history:
         if prior.get("session") not in codes or int(prior["round"]) >= target_round:
             continue
+        # Only this driver or their team can contribute to either accumulator.
+        if prior.get("driver") != driver and (not team or prior.get("team") != team):
+            continue
         past = tracks.get(prior["location"], {})
         similarity, _ = circuit_group_match(target, past)
         y = finite(prior.get("position_norm"))

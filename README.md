@@ -36,6 +36,10 @@ or pace settings trigger processing again. Models and simulations still run.
 Use `--rebuild-summaries` to rebuild these summaries; add `--offline` to forbid
 downloads. `--refresh` refreshes sources and rebuilds summaries. Cache counts are
 recorded in `run_info.json` as `processed_session_cache`.
+Within each command, identical native training jobs also share their fitted
+trees; `training_reuse` records hits and misses. This memory is discarded when
+the command finishes. Predictions, backtests and simulations still run, and no
+trained-model cache is saved between commands.
 
 Temporary connection failures and service errors now retry automatically for
 OpenF1, FIA and F1 document downloads. Each download has at most four attempts

@@ -62,8 +62,8 @@ are consumed.
 
 --offline forbids all downloads, including grid sources. Required metadata must
 already be cached. --refresh renews source responses and cannot be combined with
---offline. --rebuild-summaries is retained for command compatibility: processed
-OpenF1 evidence is calculated from raw cached responses on each run anyway.
+--offline. --rebuild-summaries rebuilds processed OpenF1 evidence using the
+normal raw-source freshness checks; add --offline to use only cached responses.
 Failed or sparse sources are reported in run_info.json. Weather is diagnostic;
 missing competitive-session weather is left unknown rather than filled.
 
@@ -230,6 +230,22 @@ uses an old processed result. Damaged/missing summaries are rebuilt safely.
 Warnings and lap/admission audits are retained; source_manifest.json records
 the actual raw responses checked on this run. This does not cache a forecast,
 model or simulations, or make fresh network downloads faster.
+
+Within a command, repeated training with exactly the same inputs, labels,
+weights, feature order, seeds and training settings reuses the fitted native
+trees. This mainly avoids duplicate Sprint backtest/calibration fits. Up to 32
+training jobs are retained in memory, then discarded on completion or error;
+each caller still gets its own prediction wrapper and reporting attributes.
+Sprint calibration also selects its existing eight-weekend residual window
+before fitting: discarded folds are skipped, while retained folds still train
+on their full earlier history.
+run_info.json / training_reuse reports hits and misses. Changed evidence is
+still processed, predictions and simulations are still calculated, and there
+is no saved trained-model cache between commands. Circuit history also skips
+unrelated drivers before calculating similarities; its scores are unchanged.
+An unchanged raw-cache index no longer gets rewritten, but its response and
+snapshot hashes are still checked. Updating processing code can trigger a
+one-time summary rebuild before subsequent runs benefit from reuse.
 
 The normal prediction command automatically uses eligible summaries.
 To force processing again while retaining raw downloads:
