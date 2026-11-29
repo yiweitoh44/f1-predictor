@@ -1591,7 +1591,7 @@ Research references (adapted to this native ranking model, not copied claims):
   Predictive distribution averaging: https://arxiv.org/abs/1704.02030
 Experiments, tests, caches and benchmark backups stay outside the repository.
 
-ITEM 7 — ASTRA ENTRANT REVIEW (26 NOVEMBER 2026)
+ITEM 7 — INITIAL ENTRANT EVIDENCE REVIEW (26 NOVEMBER 2026)
 
 Entrant selection now retains hash-checked FIA catalogue observations, including
 unresolved driver changes, withdrawals and recalled lists. Previously a later
@@ -1616,3 +1616,42 @@ Three stale-evidence cases reproduced on previous main and pass after this fix.
 retain prediction tables, inputs, grids and backtests. No model, lap-admission,
 probability or weight change; saved50-case statistics and original Mexico stay
 unchanged. No new module or dependency. Evidence stays outside Git.
+
+ITEM 7 — COMPLETED ASTRA FOLLOW-UP (29 NOVEMBER 2026)
+
+The earlier focused cache fix was not the full requested research review. The
+follow-up reads FIA2026 Sporting Regulations B1.7, the actual driver-change
+notice and PDF extraction documentation, and tests additional identity methods.
+
+B1.7.3 permits additional drivers in FP1 or FP2. Practice-specific entry lists
+now stay separate from competitive entrants, including FP2/FP3 title variants.
+Explicit practice-only change/withdrawal notices also stay separate. A change
+merely mentioning practice may apply to the rest of the weekend and still blocks
+confirmation pending a verified revised list or manual roster.
+
+Candidate findings:
+- Full-name normalisation matches all1,386 entrant-case rows using195 saved
+  OpenF1 driver responses. Surname matching adds no coverage; no fuzzy identity
+  substitution is adopted.
+- Position/font-based number extraction covers125 rows across21 distinct PDFs
+  but makes four errors, including Norris1 becoming13. Keep ambiguous footnote
+  numbers unavailable.
+- Filling missing document numbers from uniquely matching provider identities
+  adds zero repairs over176 current-session comparisons. No extra requests or
+  reconstruction logic is installed.
+- The Mexico standalone decision IS readable. It names Ocon31/Hirakawa50, but
+  permission is conditional on scrutineering; the revised list follows five
+  minutes later. A parsed name pair alone is not treated as final confirmation.
+- The prior participation-policy and lifecycle checks remain part of the review.
+  FIA rules distinguish GP/Sprint replacement deadlines and permit force-majeure
+  exceptions; no guessed universal replacement deadline is imposed.
+
+457 tests pass/four legacy skips. All63 actual FIA selections plus63 offline
+fallbacks retain their rosters; two full Mexico Q/R runs preserve prediction
+outputs, inputs and backtests. Official statistics and original Mexico forecasts
+are unchanged. Research files stay outside Git.
+
+Sources:
+https://www.fia.com/system/files/documents/fia_2026_f1_regulations_-_section_b_sporting_-_iss_09_-_2026-10-01.pdf
+https://pypdf.readthedocs.io/en/stable/user/extract-text.html
+https://openf1.org/

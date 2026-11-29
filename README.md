@@ -379,10 +379,14 @@ are not chosen arbitrarily. These checks preserve historical publication cutoffs
 and the existing manual/unconfirmed fallback paths.
 
 Automatic roster selection now checks dated FIA entry lists before the prediction
-cutoff, including eligible revisions. FP1-only substitutes stay separate from race
+cutoff, including eligible revisions. Practice-only substitutes stay separate from race
 entrants. A later complete competitive session can supersede an older entry list;
 incomplete lists cannot. `--roster` remains the explicit override. Missing or
 unreadable confirmation keeps the existing fallback and prints a warning.
+
+FP1/FP2/FP3-specific entry lists and explicitly practice-only change notices do
+not replace the competitive roster. A notice merely mentioning practice can
+still describe a permanent replacement, so it continues to require confirmation.
 
 Entrant numbers from clean, unambiguous lists can restore a missing OpenF1 driver
 identity only when that number appears in observed session data. Footnoted numbers

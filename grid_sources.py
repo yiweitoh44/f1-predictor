@@ -447,7 +447,14 @@ def eligible_entry_documents(documents, cutoff):
     for doc in documents:
         text = ' '.join(doc['text'].split())
         lower = text.lower()
-        if 'entry list' in lower and ('fp1' in lower or 'free practice' in lower):
+        practice = r'\b(?:fp[123]|free\s+practice(?:\s+[123])?|practice\s+[123])\b'
+        if 'entry list' in lower and re.search(practice, lower):
+            continue
+        # B1.7.3 permits additional drivers in FP1 or FP2. Explicitly
+        # practice-only notices do not amend the competitive entry list.
+        # A notice merely mentioning practice can describe a permanent change,
+        # so leave those unresolved rather than assuming a limited scope.
+        if re.search(practice+r'\s*[-:–]?\s*only\b', lower):
             continue
         if not any(w in lower for w in ['entry list', 'driver change', 'change of driver', 'withdrawal']):
             continue
