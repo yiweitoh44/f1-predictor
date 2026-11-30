@@ -45,11 +45,15 @@ Temporary connection failures and service errors now retry automatically for
 OpenF1, FIA and F1 document downloads. Each download has at most four attempts
 and 60 seconds of retry/pacing waits, alongside its connection/read timeouts.
 Longer server wait instructions stop the download with a clear message.
-Persistent outages briefly pause further requests. Offline mode still forbids
-downloads; retries and any cached-document warnings appear in `run_info.json`.
+A single exhausted response pauses that query, so healthy data can still load.
+Two recently failed queries without a successful response pause the provider;
+connection failures and rate limits pause it immediately after retry exhaustion.
+OpenF1 downloads also reject redirects to a different resource before caching.
+Offline mode still forbids downloads; retries, cooldown scope and any cached
+document warnings appear in `run_info.json`.
 
 See [START_HERE.txt](START_HERE.txt) for all commands, source cutoffs, derived lap
-quality, output columns, validation limits and remaining work. Simulation shares
+quality, output columns and validation limits. Simulation shares
 are not calibrated real-world probabilities. Section telemetry stays disabled.
 
 Lap audits distinguish missing evidence from excluded laps. If a session's
