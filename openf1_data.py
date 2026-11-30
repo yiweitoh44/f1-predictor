@@ -8,12 +8,14 @@ from urllib.parse import urlsplit
 import numpy as np
 import pandas as pd
 import requests
+from urllib3.exceptions import ReadTimeoutError,ProtocolError
 
 NAMES={'Practice 1':'FP1','Practice 2':'FP2','Practice 3':'FP3','Sprint Qualifying':'SQ','Sprint Shootout':'SQ','Qualifying':'Q','Sprint':'S','Race':'R'}
 _LAST_REQUEST=0.
 HTTP_ATTEMPTS=4
 HTTP_WAIT_BUDGET=60.
 HTTP_COOLDOWNS={}
+HTTP_FAILURES={}
 RETRY_STATUSES={408,429,500,502,503,504,520,521,522,523,524}
 
 class DownloadError(requests.RequestException):
@@ -45,41 +47,61 @@ def get_response(url,timeout=(5,25),events=None):
 
  Four attempts and sixty seconds of total retry/pacing sleep per call. Requests'
  connect/read timeouts remain inactivity limits, not a wall-clock deadline.
- Terminal outages briefly fail fast so a historical loop cannot hammer a host.
+ Isolated failed queries cool down independently. Connection/rate failures, or
+ two distinct failed queries without a successful response, pause the origin.
  """
  global _LAST_REQUEST
  parsed=urlsplit(url);origin=f'{parsed.scheme}://{parsed.netloc}';source=(parsed.hostname or '')+parsed.path
- waited=0.;events=events if events is not None else []
- def record(attempt,reason,wait=0,action='retry'):
-  events.append(dict(source=source,attempt=attempt,reason=reason,wait_seconds=wait,action=action))
+ started=time.monotonic();waited=0.;events=events if events is not None else []
+ def record(attempt,reason,wait=0,action='retry',scope=None):
+  event=dict(source=source,attempt=attempt,reason=reason,wait_seconds=wait,action=action)
+  if scope is not None:event['scope']=scope
+  events.append(event)
  def stop(attempt,reason,hint=0,host=True):
+  if not host:
+   # One unavailable response is not evidence that all of this provider is down.
+   # Escalate after two distinct failed queries without an intervening success.
+   now=time.monotonic()
+   # A slow second query must not age away the outage evidence that existed
+   # when it started, merely because its attempts consumed the whole window.
+   failed={u:until for u,until in HTTP_FAILURES.get(origin,{}).items() if until>started}
+   failed[url]=now+30.;HTTP_FAILURES[origin]=failed
+   host=len(failed)>=2
   delay=max(30.,hint);HTTP_COOLDOWNS[origin if host else url]=(time.monotonic()+delay,reason)
-  record(attempt,reason,action='unavailable')
+  record(attempt,reason,action='unavailable',scope='origin' if host else 'query')
   raise DownloadError(source,attempt,reason,delay) from None
  for key in [origin,url]:
   if key in HTTP_COOLDOWNS:
    until,reason=HTTP_COOLDOWNS[key];remaining=until-time.monotonic()
    if remaining>0:
-    record(0,reason,action='cooldown');raise DownloadError(source,0,'source cooldown ('+reason+')',remaining)
+    record(0,reason,action='cooldown',scope='origin' if key==origin else 'query');raise DownloadError(source,0,'source cooldown ('+reason+')',remaining)
    del HTTP_COOLDOWNS[key]
+ host=False
  for attempt in range(1,HTTP_ATTEMPTS+1):
   if parsed.hostname=='api.openf1.org':
    pace=max(0.,2.1-(time.monotonic()-_LAST_REQUEST))
-   if waited+pace>HTTP_WAIT_BUDGET:stop(attempt-1,'retry wait budget exhausted')
+   if waited+pace>HTTP_WAIT_BUDGET:stop(attempt-1,'retry wait budget exhausted',host=host)
    if pace:time.sleep(pace);waited+=pace
    _LAST_REQUEST=time.monotonic()
-  response=None;hint=0.;host=True
+  response=None;hint=0.;host=False
   try:
    response=requests.get(url,timeout=timeout)
   except (requests.exceptions.SSLError,requests.exceptions.InvalidURL,requests.exceptions.InvalidSchema,requests.exceptions.MissingSchema,requests.exceptions.TooManyRedirects):raise
   except (requests.ConnectionError,requests.Timeout,requests.exceptions.ChunkedEncodingError,requests.exceptions.ContentDecodingError) as exc:
-   reason=type(exc).__name__
+   # Requests wraps a timeout while consuming the body as ConnectionError.
+   # An aborted response can similarly be wrapped as ConnectionError. These
+   # concern this response, rather than failure to establish a connection.
+   body_timeout=any(isinstance(arg,ReadTimeoutError) for arg in exc.args)
+   response_error=body_timeout or any(isinstance(arg,ProtocolError) for arg in exc.args)
+   reason='ReadTimeout' if body_timeout else type(exc).__name__
+   host=isinstance(exc,requests.ConnectionError) and not isinstance(exc,requests.ReadTimeout) and not response_error
   else:
    if response.status_code not in RETRY_STATUSES:
+    if 200<=response.status_code<300:HTTP_FAILURES.pop(origin,None)
     if attempt>1:record(attempt,f'HTTP {response.status_code}',action='response')
     return response
    reason=f'HTTP {response.status_code}';hint=retry_after_seconds(response.headers.get('Retry-After'),response.headers.get('Date')) or 0.
-   host=response.status_code not in {408,500}
+   host=response.status_code==429
    response.close()
   if attempt==HTTP_ATTEMPTS:stop(attempt,reason,hint,host)
   delay=max(hint,random.uniform(.5,1.)*min(8.,2.**(attempt-1)))
@@ -176,9 +198,14 @@ class Client:
   if self.offline:raise ValueError('OpenF1 response not cached: '+endpoint)
   print(f"  OpenF1 download: {endpoint} {params}", flush=True)
   r=get_response(url,events=self.retry_events)
+  if r.status_code!=404:
+   r.raise_for_status()
+   if not 200<=r.status_code<300:raise ValueError('Unexpected OpenF1 HTTP status: '+str(r.status_code))
+  if r.url!=url:
+   raise ValueError('OpenF1 source redirected to a different resource.')
   if r.status_code==404:
    record=dict(url=url,fetched_unix=time.time(),data=[]);save(path,record);return self.remember(record)
-  r.raise_for_status();data=r.json()
+  data=r.json()
   if not isinstance(data,list) or not all(isinstance(x,dict) for x in data):raise ValueError('Invalid OpenF1 response')
   if 'session_key' in params and any(x.get('session_key')!=params['session_key'] for x in data):raise ValueError('OpenF1 session identity mismatch')
   record=dict(url=url,fetched_unix=time.time(),data=data);save(path,record);return self.remember(record)

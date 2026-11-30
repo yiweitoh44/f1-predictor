@@ -1,5 +1,9 @@
 F1 PREDICTOR — OPENF1 DATA VERSION
 
+The ten planned V3 items have completed expanded and Astra reviews. Saved
+forecast comparisons retain the existing prediction results. Review sections
+below include historical experiments; this status does not create a release.
+
 SETUP
 Keep predict_anytime.py, openf1_data.py, session_influence.py, grid_sources.py,
 circuit_sections.py, forecast_validation.py, tracks.csv and requirements.txt together. Run only
@@ -12,7 +16,7 @@ No FastF1 installation, F1 account, F1TV subscription, OpenAI key or GPU is
 required. An existing FastF1 installation does not need to be uninstalled.
 OpenF1's public completed-session data is used; its paid live service is not.
 Keep old caches and uploaded archives: they are not read by this data version
-and can remain available for v3 research.
+and can remain available for reproducing earlier experiments.
 
 COMMANDS
   python predict_anytime.py --year 2026 --list-races
@@ -272,11 +276,20 @@ download allows up to60 seconds of total retry/pacing sleep. If a valid server
 wait would exceed that budget, the download stops instead of retrying early.
 Connection/read inactivity timeouts still apply separately;60 seconds is NOT
 a total command/download deadline. A server that keeps sending bytes can take
-longer. Persistent failures trigger a short cooldown so historical loading does
-not repeatedly hammer an unavailable source; other origins remain available.
+longer. An exhausted read/body/service failure pauses that query for at least
+30 seconds, rather than blocking healthy queries. Requests' wrapped body-read
+timeouts and aborted responses are isolated too. Two different queries failing with
+recent outage evidence and no intervening successful response pause the whole
+origin. A slow second query retains the evidence present when it started.
+Connection failures and rate limits still pause the origin immediately after
+exhaustion. Longer Retry-After instructions remain honoured; a healthy response
+does not erase another query's active wait. Other origins remain available.
 
 Authentication/permission errors and invalid TLS/URLs are not retried or bypassed.
 Invalid JSON, wrong-session data and unreadable documents still fail validation.
+An OpenF1 redirect to a different resource is rejected before caching, including
+a redirected404; existing raw data is preserved. Normal FIA catalogue redirects
+keep their existing separate validation rules.
 An unavailable required lap/tyre/flag source cannot supply validated pace or use
 an old processed summary. Weather failure retains valid pace with a warning.
 Failed OpenF1 downloads do not overwrite good raw data or silently substitute
@@ -290,9 +303,11 @@ Normal source preference, cutoff rules, roster/grid fallbacks and --roster/--gri
 overrides are retained. Schedule failure stops with a plain message.
 
 run_info.json / download_retries records retry reasons, attempts, waits and
-cooldowns; grid_details / roster_selection retain cached-source warnings.
-Healthy downloads leave the retry list empty. No new command or dependency is
-needed. Prediction tables, weights, models and section exclusion are unchanged.
+cooldowns (scope: query or origin); grid_details / roster_selection retain
+cached-source warnings. Healthy downloads leave the retry list empty. No new
+command is needed. urllib3, already installed by Requests, is now an explicit
+requirement for recognising wrapped read timeouts. Prediction tables, weights,
+models and section exclusion are unchanged.
 
 lap_quality.csv also shows the reported stint, initial tyre age, derived tyre
 life, freshness assumption and elapsed seconds from scheduled session start.
@@ -1173,8 +1188,10 @@ every active specialist type, without modifying their hashes. The current
 and original Mexico forecasts are also unchanged. No tests/cache/results/research
 reports are added to Git.
 
-This completes item 5's scoring/coverage review. Final release-wide verification
-will run after the remaining agreed items 6–10; no release is created here.
+This completes item 5's scoring/coverage review. The subsequent final check
+rescored all50saved forecasts unchanged and verified75forecast runs across
+63cutoff stages under healthy/recovered-download conditions. No release is
+created by these checks.
 
 
 SIMULATION UNCERTAINTY — FINAL-SCOPE ITEM 6, EXPANDED REVIEW
@@ -1300,7 +1317,7 @@ backtest/comparison tables retain the score-based item-5 results. Six additional
 Sprint source-to-candidate runs reproduce the research calibration at five seeds.
 Original forecasts/old dated hashes remain intact; a new dated backup records
 current default outputs. Research, PDFs, tests, cache and results stay outside Git.
-Remaining agreed items are 7–10. This does not prove no future method can improve
+Items 7–10 were subsequently reviewed too. This does not prove no future method can improve
 these results; every identified implementable method in this review has a
 recorded outcome, including the rejected and data-limited alternatives.
 
