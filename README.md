@@ -1,4 +1,6 @@
 # f1-predictor
+
+See [COMMANDS.md](COMMANDS.md) for copy-paste terminal commands and all weekend names.
 An experimental F1 predictor using Python, OpenF1 and XGBoost for qualifying, sprint and race predictions. Adapted from existing work and being developed further.
 
 # F1 Predictor
